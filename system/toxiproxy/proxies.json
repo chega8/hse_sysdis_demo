@@ -1,11 +1,5 @@
 [
   {
-    "name": "scoring-redis",
-    "listen": "0.0.0.0:6380",
-    "upstream": "redis:6379",
-    "enabled": true
-  },
-  {
     "name": "worker-a",
     "listen": "0.0.0.0:5673",
     "upstream": "rabbitmq:5672",
@@ -27,6 +21,12 @@
     "name": "worker-scoring",
     "listen": "0.0.0.0:8010",
     "upstream": "scoring:8000",
+    "enabled": true
+  },
+  {
+    "name": "olist-cache",
+    "listen": "0.0.0.0:6380",
+    "upstream": "olist-store:6379",
     "enabled": true
   }
 ]

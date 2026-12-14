@@ -5,7 +5,7 @@ CREATE TABLE orders (
     user_id text NOT NULL,
     payload jsonb NOT NULL,
     status text NOT NULL DEFAULT 'created'
-        CHECK (status IN ('created', 'scoring', 'approved', 'rejected', 'failed')),
+        CHECK (status IN ('created', 'scoring', 'approved', 'check_shipment', 'failed')),
     model_version text,
     feature_version text,
     score double precision CHECK (score BETWEEN 0 AND 1),
@@ -44,14 +44,6 @@ CREATE TABLE notifications (
     notification_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     order_id uuid NOT NULL UNIQUE REFERENCES orders,
     status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'failed'))
-);
-
-CREATE TABLE models (
-    version text PRIMARY KEY,
-    artifact_uri text NOT NULL,
-    status text NOT NULL CHECK (status IN ('candidate', 'shadow', 'canary', 'active', 'retired')),
-    metrics jsonb NOT NULL DEFAULT '{}',
-    created_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE prediction_log (

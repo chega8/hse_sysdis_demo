@@ -1,53 +1,84 @@
 name: hse-ml-lab
 services:
-  db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: ml
-      POSTGRES_USER: ml
-      POSTGRES_PASSWORD: local-demo
+  redis:
+    networks:
+      default: {}
+      olist:
+        aliases: [olist-store]
+      inspection:
+        aliases: [olist-features]
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
     volumes:
-      - mldata:/var/lib/postgresql/data
-      - ../../system/db/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - featuredata:/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ml -d ml"]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 2s
       timeout: 2s
-      retries: 30
-  redis:
-    image: redis:7-alpine
-  scoring:
-    image: hse-orders-api
-    build: ../../system/api
-    working_dir: /scoring
-    command: ["uvicorn", "ml_lab:app", "--app-dir", "/lab", "--host", "0.0.0.0", "--port", "8000"]
+      retries: 20
+  redisinsight:
+    image: redis/redisinsight:latest
+    networks: [inspection]
     environment:
-      PYTHONPATH: /scoring
-      DATABASE_URL: postgresql://ml:local-demo@db/ml
-      REDIS_URL: redis://redis:6379/0
-      MODEL_DIRECTORY: /artifacts
-    volumes:
-      - ../../system/scoring:/scoring:ro
-      - .:/lab:ro
-      - artifacts:/artifacts
+      RI_REDIS_HOST: olist-features
+      RI_REDIS_ALIAS: Olist
+      RI_REDIS_DB: "1"
+      RI_REDIS_HOST1: olist-features
+      RI_REDIS_ALIAS1: Кеш scoring Olist
+      RI_REDIS_DB1: "0"
     ports:
-      - "127.0.0.1:${ML_PORT:-8082}:8000"
-    depends_on:
-      db:
-        condition: service_healthy
-  trainer:
-    image: hse-orders-api
-    working_dir: /scoring
-    command: ["python", "-m", "lifecycle.job"]
-    environment:
-      DATABASE_URL: postgresql://ml:local-demo@db/ml
-      MODEL_DIRECTORY: /artifacts
+      - "127.0.0.1:${REDISINSIGHT_PORT:-5540}:5540"
     volumes:
-      - ../../system/scoring:/scoring:ro
-      - artifacts:/artifacts
+      - redisinsightdata:/data
     depends_on:
-      db:
+      redis:
         condition: service_healthy
+  dagster:
+    build: ../../system/etl
+    command: ["dagster", "dev", "-f", "definitions.py", "-h", "0.0.0.0", "-p", "3000"]
+    environment:
+      MLSERVER_URL: http://mlserver:8080
+      OLIST_MODEL_DIRECTORY: /model_registry/olist
+      OLIST_REDIS_URL: redis://redis:6379/1
+      DAGSTER_HOME: /dagster
+      DAGSTER_DISABLE_TELEMETRY: "1"
+    ports:
+      - "127.0.0.1:${DAGSTER_PORT:-8083}:3000"
+    volumes:
+      - ../../model_registry:/model_registry
+      - ../../system/mlserver/deploy.py:/etl/deploy.py:ro
+      - servingdata:/serving
+      - dagsterdata:/dagster
+      - olistdata:/data/olist
+    depends_on:
+      redis:
+        condition: service_healthy
+      mlserver:
+        condition: service_healthy
+  mlserver:
+    networks:
+      default: {}
+      olist:
+        aliases: [olist-model]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8080/v2/health/live', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    build: ../../system/mlserver
+    environment:
+      MLSERVER_PARALLEL_WORKERS: "0"
+    ports:
+      - "127.0.0.1:${MLSERVER_PORT:-8084}:8080"
+    volumes:
+      - ../../model_registry:/model_registry:ro
+      - servingdata:/serving
 volumes:
-  mldata:
-  artifacts:
+  dagsterdata:
+  olistdata:
+  featuredata:
+  redisinsightdata:
+  servingdata:
+networks:
+  olist: {}
+  inspection: {}

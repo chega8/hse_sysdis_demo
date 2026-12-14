@@ -9,8 +9,6 @@ TABLES = {
     "outbox": "created_at DESC, id",
     "processed_events": "event_id",
     "notifications": "notification_id",
-    "models": "created_at DESC, version",
-    "user_features": "user_id",
     "prediction_log": "ts DESC, id",
 }
 
@@ -47,14 +45,3 @@ def observe(step, db, event_id, data):
         frame = {"step": step, "at": time.time(), "tables": snapshot(db), "data": data}
         db.execute("UPDATE viewer_worker_runs SET frames = frames || %s WHERE event_id = %s",
                    (Jsonb([frame]), event_id))
-
-
-def seed_traffic_profiles(db, paid, unpaid):
-    rows = [(user_id, 9, 1) for user_id in paid[1:]]
-    rows.extend((user_id, 1, 19) for user_id in unpaid[1:])
-    if rows:
-        with db.cursor() as cursor:
-            cursor.executemany(
-                "INSERT INTO user_features (user_id, paid_orders, unpaid_orders) VALUES (%s, %s, %s) "
-                "ON CONFLICT (user_id) DO NOTHING", rows,
-            )

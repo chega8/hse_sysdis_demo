@@ -7,6 +7,7 @@ from urllib.request import urlopen
 from uuid import uuid4
 
 from orders import call
+from delivery_example import ORDER
 
 
 def query(order_id):
@@ -17,7 +18,7 @@ def query(order_id):
 
 
 if __name__ == "__main__":
-    status, result, _ = call("/orders", {"user_id": "demo-unpaid", "payload": {}}, {"Idempotency-Key": str(uuid4())})
+    status, result, _ = call("/orders", ORDER, {"Idempotency-Key": str(uuid4())})
     assert status == 202
     order_id = result["order_id"]
     for _ in range(100):
@@ -31,6 +32,6 @@ if __name__ == "__main__":
     base = "http://127.0.0.1:" + os.getenv("PROVIDER_PORT", "8002")
     with urlopen(base + "/notifications/" + notification_id, timeout=5) as res:
         receipt = json.load(res)
-    assert receipt["order_id"] == order_id and receipt["decision"] == "rejected"
+    assert receipt["order_id"] == order_id and receipt["decision"] == "check_shipment"
     assert receipt["notification_id"] == notification_id
     print(f"{notification_id}: delivered, provider accepted at {receipt['accepted_at']}")

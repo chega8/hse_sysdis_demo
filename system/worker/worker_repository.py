@@ -22,7 +22,7 @@ def event_status(db, event_id):
 
 
 def start_scoring(db, order_id):
-    return db.execute("UPDATE orders SET status = 'scoring' WHERE id = %s RETURNING user_id",
+    return db.execute("UPDATE orders SET status = 'scoring' WHERE id = %s RETURNING user_id, payload",
                        (order_id,)).fetchone()
 
 
@@ -33,7 +33,7 @@ def save_decision(db, event_id, lease_until, order_id, status, prediction, laten
           AND lease_until > clock_timestamp() RETURNING event_id
     """, (event_id, lease_until)).fetchone()
     if not owned:
-        return False
+        return None
     values = (prediction["model_version"], prediction["feature_version"], prediction["score"])
     db.execute("UPDATE orders SET status = %s, model_version = %s, feature_version = %s, score = %s WHERE id = %s",
                (status, *values, order_id))
@@ -41,5 +41,9 @@ def save_decision(db, event_id, lease_until, order_id, status, prediction, laten
         INSERT INTO prediction_log (order_id, model_version, feature_version, score, features, latency_ms, fallback_used)
         VALUES (%s, %s, %s, %s, %s, %s, %s)
     """, (order_id, *values, Jsonb(prediction["features"]), latency, prediction["fallback_used"]))
-    db.execute("INSERT INTO notifications (order_id, status) VALUES (%s, 'pending')", (order_id,))
-    return True
+    if prediction.get("decision") != "approved":
+        db.execute("INSERT INTO notifications (order_id, status) VALUES (%s, 'pending')", (order_id,))
+    return db.execute("""
+        SELECT GREATEST(0, EXTRACT(EPOCH FROM (clock_timestamp() - created_at))) AS seconds
+        FROM orders WHERE id = %s
+    """, (order_id,)).fetchone()["seconds"]

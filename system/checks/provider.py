@@ -16,14 +16,15 @@ def post(body):
 
 
 if __name__ == "__main__":
-    body = {"notification_id": str(uuid4()), "order_id": str(uuid4()), "decision": "approved"}
+    body = {"notification_id": str(uuid4()), "order_id": str(uuid4()),
+            "decision": "check_shipment", "seller_id": "olist-check"}
     with ThreadPoolExecutor(max_workers=12) as pool:
         results = list(pool.map(post, [body] * 24))
     receipt = results[0][0]
     assert all(row == receipt for row, _ in results)
     assert sorted(flag for _, flag in results) == ["false"] + ["true"] * 23
     try:
-        post({**body, "decision": "rejected"})
+        post({**body, "seller_id": "another-seller"})
     except HTTPError as error:
         assert error.code == 409
     else:

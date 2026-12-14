@@ -47,6 +47,8 @@ def deliver_one(db, observe, send):
         # Persist the attempt before HTTP. Reclaim abandoned work after the 15 s lease.
         repository.record_attempt(db, row["notification_id"], row["attempts"])
         body = {k: str(row[k]) for k in ("notification_id", "order_id", "decision")}
+        body["message"] = "Проверьте, готов ли заказ к отгрузке в обещанный срок."
+        body["seller_id"] = row["payload"]["delivery"]["seller_id"]
         observe("sender_post", db, row["order_id"], {**body, "attempt": row["attempts"]})
 
     # A restarted sender may have claimed a newer attempt before this transaction starts.

@@ -1,47 +1,50 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Путь заказа</title><link rel="stylesheet" href="/viewer.css"></head><body><header><h1>Путь заказа</h1><a href="#queue">RabbitMQ ↓</a><button id="reset">Reset · очистить базу</button></header><main><div>
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Путь заказа</title><link rel="stylesheet" href="/viewer.css?v=graph-canvas-2"></head><body><header><h1>Путь заказа</h1><a href="/">Заказы</a><a href="#queue">RabbitMQ ↓</a><button id="reset">Reset · очистить базу</button></header><main><div>
 <form class="panel" id="order-form"><h2>Отправить заказ</h2><label for="key">Idempotency-Key</label><small>Оставь прежний ключ для повтора. Новый ключ означает новую покупку.</small><div class="actions"><input id="key" required pattern="[!-~]+" maxlength="255"><button type="button" id="fresh">Новый ключ</button></div>
-<label for="body">Данные заказа</label><small>user_id — покупатель, item — товар, quantity — количество.</small><textarea id="body" rows="3" required>{"user_id":"student","payload":{"item":"книга","quantity":1}}</textarea><label for="provider-scenario">Ответ провайдера</label><select id="provider-scenario"><option value="">Обычная доставка</option><option value="temporary">503 при первой попытке</option><option value="permanent">503 при каждой попытке</option><option value="invalid">422 · невалидное уведомление</option></select><label><input type="checkbox" id="pause-replay" disabled> Задержать репликацию</label><label for="worker-cut">Сбой worker для заказа</label><select id="worker-cut"><option value="">Обычная обработка</option><option value="after_claim">Оборвать связь после захвата</option><option value="before_ack">Оборвать связь перед ack</option><option value="pause_ack">Пауза 20 с перед ack</option></select><button class="primary" id="send" disabled>Отправить POST /orders</button></form>
+<label for="body">Данные заказа</label><small>payload.delivery — продавец, сроки и позиции заказа.</small><textarea id="body" rows="3" required>{"user_id":"olist-demo","payload":{"delivery":{"seller_id":"8cbac7e12637ed9cffa18c7875207478","purchased_at":"2018-02-22T12:00:00","estimated_delivery_date":"2018-02-25","seller_state":"SP","customer_state":"RJ","items":[{"price":85,"freight_value":10},{"price":85,"freight_value":10}]}}}</textarea><label for="provider-scenario">Ответ провайдера</label><select id="provider-scenario"><option value="">Обычная доставка</option><option value="temporary">503 при первой попытке</option><option value="permanent">503 при каждой попытке</option><option value="invalid">422 · невалидное уведомление</option></select><label><input type="checkbox" id="pause-replay" disabled> Задержать репликацию</label><label for="worker-cut">Сбой worker для заказа</label><select id="worker-cut"><option value="">Обычная обработка</option><option value="after_claim">Оборвать связь после захвата</option><option value="before_ack">Оборвать связь перед ack</option><option value="pause_ack">Пауза 20 с перед ack</option></select><button class="primary" id="send" disabled>Отправить POST /orders</button></form>
 <section class="panel" id="traffic"><h2>Синтетический трафик</h2>
-<form id="traffic-form"><fieldset><label>Заказов в секунду (RPS)<input name="rps" type="number" required min="1" max="20" value="5"></label>
-<label>Длительность, с<input name="seconds" type="number" required min="1" max="300" value="30"></label>
-<label>Число пользователей<input name="users" type="number" required min="2" max="1000" value="2"></label>
-<label>Заказы с историей demo-unpaid, %<input name="unpaid_percent" type="number" required min="0" max="100" value="20"></label></fieldset>
-<small>При двух пользователях используются demo-paid и demo-unpaid. Дополнительные пользователи получают один из этих типов истории. Товар и количество выбираются случайно.</small>
+<form id="traffic-form"><fieldset><label>Сбой на время прогона<select name="fault" aria-describedby="traffic-fault-help"><option value="none">Без сбоя</option><option value="worker-a">Оборвать связь Worker A с RabbitMQ</option><option value="worker-b">Оборвать связь Worker B с RabbitMQ</option><option value="relay">Оборвать связь relay с RabbitMQ</option><option value="cache-delay">Задержать кеш Olist на 150 мс</option><option value="scoring-delay">Задержать scoring на 4 с</option></select></label><label>Параллельные запросы<input name="concurrency" type="number" min="1" max="128" required value="16"></label><label>Заказов в секунду (RPS)<input name="rps" type="number" required min="1" max="1000" value="5"></label>
+<label>Длительность, с<input name="seconds" type="number" required min="1" max="3600" value="30"></label>
+<label>Число пользователей<input name="users" type="number" required min="2" max="10000" value="2"></label>
+</fieldset>
+<p id="traffic-fault-help"></p>
+<small id="traffic-schedule"></small>
 <div class="actions"><button class="primary" id="traffic-start" disabled>Запустить</button><button type="button" id="traffic-stop" disabled>Остановить</button></div></form>
-<p id="traffic-status" role="status"></p></section>
+<p id="traffic-error" role="alert"></p><p id="traffic-status" role="status"></p>
+<div class="table-scroll" id="traffic-phases" hidden><table><thead><tr><th>Фаза</th><th>Принято</th><th>p99 POST, мс</th><th>Ready · пик / последний</th><th>Outbox · пик / последний</th></tr></thead><tbody></tbody></table></div></section>
 <p id="status" role="status"></p><section class="panel" id="result"><h2>Снимки системы</h2><label for="runs">История</label><select id="runs"></select>
 <label for="frames">Снимок системы</label><div class="actions"><button id="prev" disabled aria-label="Предыдущий шаг">←</button><select id="frames"></select><button id="next" disabled aria-label="Следующий шаг">Далее →</button></div>
-<article><button id="read-status" hidden>Проверить статус</button><button id="repeat-event" hidden>Повторить событие</button><p id="description"></p></article><div class="graph-scroll"><nav class="graph" id="order-flow" aria-label="Путь заказа и сообщения">
+<article><button id="read-status" hidden>Проверить статус</button><button id="repeat-event" hidden>Повторить событие</button><p id="description"></p></article><button type="button" id="expand-graph">Развернуть схему</button><div id="graph-home"><div class="graph-scroll"><div class="graph-canvas"><nav class="graph" id="order-flow" aria-label="Путь заказа и сообщения">
 <div class="db-group" id="api-tx">Транзакция PostgreSQL</div>
 <div class="db-group worker-group" id="worker-tx">Транзакция worker</div>
-<svg viewBox="0 0 1200 390" aria-hidden="true"><defs>
+<svg viewBox="0 0 770 665" aria-hidden="true"><defs>
 <marker id="active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10Z" fill="var(--run)"/></marker>
 <marker id="idle" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="var(--muted)"/></marker></defs>
-<path class="edge" data-path="client-api" d="M150 80H182"/>
-<path class="edge" data-path="api-primary" d="M225 101V139"/>
-<path class="edge" data-path="api-replica" d="M200 101H165V219H182"/>
-<path class="edge" data-path="api-key" d="M324 80H365"/>
-<path class="edge" data-path="key-order" d="M436 101V145"/>
-<path class="edge" data-path="order-event" d="M436 187V228"/>
-<path class="edge" data-path="event-key" d="M507 249H550V96H507"/>
-<path class="edge" data-path="key-response" d="M507 80H587"/>
-<path class="edge" data-path="api-response" d="M253 59V2H658V59"/>
-<path class="edge" data-path="outbox-relay" d="M365 249H79V325"/>
-<path class="edge" data-path="publish" d="M150 346H365"/>
-<path class="edge" data-path="deliver" d="M507 346H587"/>
-<path class="edge" data-path="score-cache" d="M658 207V175"/>
-<path class="edge" data-path="worker-score" d="M658 325V249"/>
-<path class="edge" data-path="return" d="M658 367V380H436V367"/>
-<path class="edge" data-path="worker-processed" d="M729 346H805"/>
-<path class="edge" data-path="processed-order" d="M876 325V282"/>
-<path class="edge" data-path="order-prediction" d="M876 240V197"/>
-<path class="edge" data-path="prediction-notification" d="M876 155V112"/>
-<path class="edge" data-path="notification-send" d="M947 84H1020"/>
-<path class="edge" data-path="send-notification" d="M1020 100H947"/>
-<path class="edge" data-path="send-provider" d="M1075 112V207"/>
-<path class="edge" data-path="provider-send" d="M1107 207V112"/>
-<path class="edge" data-path="send-dlq" d="M1162 91H1180V347H1162"/>
-</svg></nav></div>
+<path class="edge" data-path="client-api" d="M152 76H195"/>
+<path class="edge" data-path="api-primary" d="M265 97V125"/>
+<path class="edge" data-path="api-replica" d="M210 97H177V216H195"/>
+<path class="edge" data-path="api-key" d="M337 76H410"/>
+<path class="edge" data-path="key-order" d="M481 97V125"/>
+<path class="edge" data-path="order-event" d="M481 167V195"/>
+<path class="edge" data-path="event-key" d="M552 216H565V88H552"/>
+<path class="edge" data-path="key-response" d="M552 76H605"/>
+<path class="edge" data-path="api-response" d="M266 55V5H676V55"/>
+<path class="edge" data-path="outbox-relay" d="M481 237V286"/>
+<path class="edge" data-path="publish" d="M410 307H347"/>
+<path class="edge" data-path="deliver" d="M205 307H152"/>
+<path class="edge" data-path="score-model" d="M81 437V480"/>
+<path class="edge" data-path="score-cache" d="M152 416H205"/>
+<path class="edge" data-path="worker-score" d="M81 328V395"/>
+<path class="edge" data-path="return" d="M100 286V269H276V286"/>
+<path class="edge" data-path="worker-processed" d="M132 328V353H481V400"/>
+<path class="edge" data-path="processed-order" d="M552 421H600"/>
+<path class="edge" data-path="order-prediction" d="M671 442V480"/>
+<path class="edge" data-path="prediction-notification" d="M600 501H552"/>
+<path class="edge" data-path="notification-send" d="M463 522V600"/>
+<path class="edge" data-path="send-notification" d="M506 600V522"/>
+<path class="edge" data-path="send-provider" d="M552 614H600"/>
+<path class="edge" data-path="provider-send" d="M600 631H552"/>
+<path class="edge" data-path="send-dlq" d="M410 621H347"/>
+</svg></nav></div></div></div><dialog id="graph-dialog"><button id="close-graph">Свернуть схему</button></dialog>
 <details id="packet"><summary>Данные HTTP</summary><pre id="data"></pre></details></section></div>
 <aside aria-label="Состояние PostgreSQL"><h2>База данных</h2><label><input type="checkbox" id="live-db"> Текущее состояние БД</label><div id="live-tables" hidden></div><p class="context" id="context" aria-live="polite">Загрузка таблиц…</p><div id="tables"></div><details id="glossary"><summary aria-label="О таблицах и полях" title="О таблицах и полях"></summary><p>Зелёным выделены изменения с прошлого снимка.</p></details>
 <section id="read-comparison" hidden><h3>Статус выбранного заказа</h3><table><thead><tr><th>primary</th><th>replica</th><th>Ответ клиенту</th></tr></thead><tbody><tr><td id="primary-status"></td><td id="replica-status"></td><td id="client-status"></td></tr></tbody></table></section>
@@ -56,6 +59,6 @@
 </dl><small id="metrics-status"></small>
 <h3>Соединения RabbitMQ</h3><div id="broker-links"><label><input type="checkbox" data-link="worker-a" disabled> Разрешить связь Worker A</label><label><input type="checkbox" data-link="worker-b" disabled> Разрешить связь Worker B</label><label><input type="checkbox" data-link="relay" disabled> Разрешить связь Relay</label><label><input type="checkbox" data-link="scoring-delay" disabled> Задержка ответа scoring +4 с</label><small role="status"></small></div>
 <div class="queue-box"><h3>У получателя до ack <span id="pending">0</span></h3><div id="delivered"></div></div></section>
-<section id="redis"><h2>Redis</h2><label><input type="checkbox" id="redis-delay" disabled> Задержка Redis +150 мс</label><small id="delay-status" role="status"></small><div class="table-scroll"><table><thead><tr><th>Ключ</th><th>TTL, с</th></tr></thead><tbody id="redis-keys"></tbody></table></div><small id="redis-status" role="status"></small></section></aside></main>
-<dialog id="confirm"><h2>Очистить учебную базу?</h2><p>Сообщения orders.events и notifications.dlq, строки семи таблиц и история этой вкладки будут удалены. Схема базы сохранится.</p><div class="actions"><button id="cancel" autofocus>Отмена</button><button id="erase">Очистить</button></div></dialog>
-<script src="/traffic.js"></script><script src="/timeline.js"></script></body></html>
+<section id="redis"><h2>Redis</h2><h3>Кеш scoring · DB 0</h3><small id="cache-status" role="status"></small><div class="table-scroll"><table><thead><tr><th>Ключи сценария НТ</th><th>Осталось TTL, с</th></tr></thead><tbody id="cache-keys"></tbody></table></div><h3>Признаки Olist · DB 1</h3><small id="olist-status" role="status"></small><div class="table-scroll"><table><thead><tr><th>Ключи сценария НТ</th><th>TTL, с</th></tr></thead><tbody id="olist-keys"></tbody></table></div></section></aside></main>
+<dialog id="confirm"><h2>Очистить учебную базу?</h2><p>Сообщения orders.events и notifications.dlq, строки учебных таблиц и история этой вкладки будут удалены. Схема базы сохранится.</p><div class="actions"><button id="cancel" autofocus>Отмена</button><button id="erase">Очистить</button></div></dialog>
+<script src="/traffic.js?v=phases"></script><script src="/timeline.js"></script></body></html>

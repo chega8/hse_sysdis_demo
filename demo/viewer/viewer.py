@@ -1,4 +1,3 @@
-from base64 import b64encode
 import json
 import os
 import time
@@ -12,22 +11,26 @@ from queue_demo import round_trip
 from broker import QUEUE, connect_broker, event_body, publish_event
 from uuid import UUID
 from typing import Literal
-from broker_links import router as links_router, restore_links, scoring_delay
+from broker_links import broker_api, router as links_router, restore_links, delays, set_delay
 
 import psycopg
 from fastapi import FastAPI, HTTPException
 from redis import Redis, RedisError
+from order_examples import HISTORY, router as examples_router
+from operator_routes import router as operator_router
+from psycopg.types.json import Jsonb
 from database import preview, reset, snapshot
 from starlette.concurrency import run_in_threadpool
-from redis_delay import router as delay_router, set_delay
 from traffic import router as traffic_router, traffic
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, JsonValue
 
+
 app = FastAPI(title="Разбор пути заказа")
+app.include_router(operator_router)
+app.include_router(examples_router)
 app.include_router(traffic_router)
-app.include_router(delay_router)
 app.include_router(links_router)
 
 
@@ -46,6 +49,7 @@ def prepare_worker_history():
             )
         """)
         db.execute("ALTER TABLE viewer_worker_runs ADD COLUMN IF NOT EXISTS cut text")
+        db.execute("ALTER TABLE viewer_worker_runs ADD COLUMN IF NOT EXISTS request_trace jsonb")
 
 
 @app.get("/worker/{event_id}")
@@ -72,7 +76,7 @@ def repeat_delivery(event_id: UUID):
     return {"event_id": event_id}
 
 
-@app.get("/")
+@app.get("/snapshots")
 def index():
     # Deliver the matching markup and event handlers in a single response.
     html = Path("index.html").read_text()
@@ -99,11 +103,18 @@ def run(attempt: Attempt):
     with upstream:
         trace = json.load(upstream)
         recorded = trace.pop("snapshots")
-        return {
+        result = {
             **trace,
             "initial": initial,
             "final": recorded[-1]["tables"] if recorded else current_state(),
         }
+
+        if result["status"] == 202 and not result["replayed"]:
+            with psycopg.connect(os.environ["DATABASE_URL"]) as db:
+                db.execute("""UPDATE viewer_worker_runs v SET request_trace=%s FROM outbox e
+                              WHERE e.id=v.event_id AND e.order_id=%s""",
+                           (Jsonb({"request": attempt.model_dump(), "result": result}), result["response"]["order_id"]))
+        return result
 
 
 def replica_connection():
@@ -201,17 +212,11 @@ async def reset_demo(action: ResetRequest):
 
 def clear_system():
     restore_links()
-    scoring_delay(False)
-    set_delay(False)
+    for link in delays:
+        set_delay(link, False)
     control_replay(ReplayControl(paused=False))
     with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as db:
         tables = reset(db)
-        # This Redis database is dedicated to the classroom feature cache.
-        with Redis.from_url("redis://redis:6379/0", socket_timeout=1, socket_connect_timeout=1) as cache:
-            cache.flushdb()
-        for replica in ("scoring", "scoring-b"):
-            with urlopen(Request(f"http://{replica}:8000/lab/clear-local", method="POST"), timeout=2):
-                pass
         # TRUNCATE holds the outbox lock until commit, including during the purge.
         with connect_broker() as broker:
             channel = broker.channel()
@@ -241,35 +246,25 @@ def queue_page():
     return RedirectResponse("/#queue")
 
 
-def broker_api(path):
-    credentials = pika.URLParameters(os.getenv(
-        "AMQP_URL", "amqp://orders:local-demo@rabbitmq:5672/%2F"
-    )).credentials
-    token = b64encode(f"{credentials.username}:{credentials.password}".encode()).decode()
-    request = Request("http://rabbitmq:15672/api/" + path, headers={"Authorization": "Basic " + token})
-    with urlopen(request, timeout=3) as response:
-        return json.load(response)
-
-
-@app.get("/redis/keys")
-def redis_keys():
-    entries = {}
+@app.get("/redis/overview/{store}")
+def redis_overview(store: Literal["olist", "cache"]):
+    url = os.getenv("OLIST_CACHE_URL" if store == "cache" else "OLIST_REDIS_URL")
+    if not url:
+        return {"configured": False}
     try:
-        with Redis.from_url("redis://redis:6379/0", socket_timeout=1, socket_connect_timeout=1) as cache:
-            cursor = 0
-            while True:
-                cursor, keys = cache.scan(cursor, count=100)
-                with cache.pipeline(transaction=False) as batch:
-                    for key in keys:
-                        batch.ttl(key)
-                    for key, ttl in zip(keys, batch.execute()):
-                        if ttl != -2:
-                            entries[key] = ttl
-                if cursor == 0:
-                    break
+        with Redis.from_url(url, decode_responses=True, socket_timeout=1, socket_connect_timeout=1) as client:
+            # Show the seller/day keys used by the load generator without scanning the ETL dataset.
+            keys = [f"delivery:v1:seller:{seller}:{day}" for seller, day in HISTORY]
+            with client.pipeline(transaction=False) as batch:
+                batch.dbsize()
+                batch.info("commandstats")
+                for key in keys:
+                    batch.ttl(key)
+                size, stats, *ttls = batch.execute()
+            return {"configured": True, "size": size, "get_calls": stats.get("cmdstat_get", {}).get("calls", 0),
+                    "keys": [{"key": k, "ttl": ttl} for k, ttl in sorted(zip(keys, ttls)) if ttl != -2]}
     except RedisError as error:
         raise HTTPException(503, "Redis недоступен") from error
-    return [{"key": key.decode(errors="backslashreplace"), "ttl": entries[key]} for key in sorted(entries)]
 
 
 @app.get("/queue/metrics")

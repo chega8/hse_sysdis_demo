@@ -19,3 +19,6 @@ scrape_configs:
   - job_name: scoring
     static_configs:
       - targets: [scoring:8000, scoring-b:8000]
+  - job_name: mlserver
+    static_configs:
+      - targets: [olist-model:8082]

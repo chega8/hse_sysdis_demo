@@ -1,0 +1,46 @@
+{
+  "dataset_sha256": "1554b3612b2c3bd25f71ea087756f5ccc545ee3f3254d071dfb72f2bdb8fc4ac",
+  "feature_version": "delivery-v1",
+  "features": [
+    "promised_days",
+    "same_state",
+    "item_count",
+    "items_value_brl",
+    "freight_value_brl",
+    "seller_delivered_count",
+    "seller_late_rate"
+  ],
+  "metrics": {
+    "late": {
+      "f1": 0.08673469387755102,
+      "precision": 0.04927536231884058,
+      "recall": 0.3617021276595745,
+      "support": 47
+    },
+    "on_time": {
+      "f1": 0.777363184079602,
+      "precision": 0.9541984732824428,
+      "recall": 0.6558237145855194,
+      "support": 953
+    }
+  },
+  "model_sha256": "833cc1128dac4725447e6cfdeb73d47c552f9dff3f69183e64044db915b08590",
+  "packages": {
+    "joblib": "1.6.0",
+    "numpy": "2.4.6",
+    "scikit-learn": "1.6.1",
+    "scipy": "1.17.1"
+  },
+  "parameters": {
+    "C": 1.0,
+    "max_iter": 1000,
+    "solver": "lbfgs"
+  },
+  "positive_class": 1,
+  "predict_method": "predict_proba",
+  "registered_at": "2026-12-14T17:10:42.273298+00:00",
+  "source_revision": "6e7f3d9b614655007f94dda9063ac3d5fb14fed9",
+  "status": "candidate",
+  "training_code_sha256": "c1241fc10a4583f3b3883a32d14c32f8c2fcb101463f1e123e168b6a40c49a88",
+  "version": "delivery-ab058424d8901ad0ff74"
+}

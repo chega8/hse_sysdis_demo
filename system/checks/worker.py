@@ -5,6 +5,7 @@ import time
 from uuid import uuid4
 
 from orders import call
+from delivery_example import ORDER
 
 
 def sql(statement):
@@ -13,12 +14,12 @@ def sql(statement):
 
 
 if __name__ == "__main__":
-    status, result, _ = call("/orders", {"user_id": "demo-unpaid", "payload": {}},
+    status, result, _ = call("/orders", ORDER,
                              {"Idempotency-Key": str(uuid4())})
     assert status == 202
     order_id = result["order_id"]
     for _ in range(100):
-        if call("/orders/" + order_id)[1]["status"] == "rejected":
+        if call("/orders/" + order_id)[1]["status"] in ("approved", "check_shipment"):
             break
         time.sleep(.2)
     else:
@@ -52,5 +53,5 @@ with connect_broker() as broker:
                          (SELECT count(*) FROM notifications WHERE order_id='{order_id}'),
                          (SELECT status FROM processed_events WHERE event_id IN
                               (SELECT id FROM outbox WHERE order_id='{order_id}'))""")
-    assert counts == "1|1|done", counts
-    print("Две публикации, один прогноз, одно уведомление. Заказ rejected, событие done.")
+    assert counts in ("1|0|done", "1|1|done"), counts
+    print("Две публикации, один прогноз, событие done.")

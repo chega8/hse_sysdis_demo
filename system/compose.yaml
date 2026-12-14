@@ -1,13 +1,5 @@
 name: hse-orders
 x-scoring: &scoring
-  environment: &scoring_env
-    DATABASE_URL: postgresql://orders:local-demo@db/orders
-    REDIS_URL: redis://toxiproxy:6380/0
-  depends_on:
-    toxiproxy:
-      condition: service_healthy
-    db:
-      condition: service_healthy
   image: hse-orders-api
   working_dir: /scoring
   command: ["uvicorn", "scoring:app", "--host", "0.0.0.0", "--port", "8000"]
@@ -19,6 +11,37 @@ x-scoring: &scoring
     timeout: 3s
     retries: 20
 services:
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/config/proxies.json"]
+    volumes:
+      - ./toxiproxy/proxies.json:/config/proxies.json:ro
+    depends_on:
+      - rabbitmq
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "inspect", "worker-scoring"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/orders.yaml"]
+    volumes:
+      - ./monitoring/loki.yaml:/etc/loki/orders.yaml:ro
+      - lokidata:/loki
+    restart: unless-stopped
+  alloy:
+    image: grafana/alloy:v1.23.0
+    command: ["run", "--storage.path=/var/lib/alloy", "/etc/alloy/orders.alloy"]
+    environment:
+      ORDERS_PROJECT: ${COMPOSE_PROJECT_NAME:-hse-orders}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./monitoring/orders.alloy:/etc/alloy/orders.alloy:ro
+      - alloydata:/var/lib/alloy
+    depends_on:
+      - loki
+    restart: unless-stopped
   prometheus:
     image: prom/prometheus:v3.5.0
     ports:
@@ -41,6 +64,8 @@ services:
   rabbitmq:
     image: rabbitmq:4.2-alpine
     hostname: rabbitmq
+    ports:
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
     environment:
       RABBITMQ_DEFAULT_USER: orders
       RABBITMQ_DEFAULT_PASS: local-demo
@@ -69,6 +94,10 @@ services:
       provider:
         condition: service_healthy
   provider:
+    restart: unless-stopped
+    networks:
+      default:
+        aliases: [inbox]
     image: hse-orders-api
     environment:
       PROVIDER_LOSE_FIRST_REPLY: ${PROVIDER_LOSE_FIRST_REPLY:-0}
@@ -86,21 +115,6 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
-  toxiproxy:
-    image: ghcr.io/shopify/toxiproxy:2.12.0
-    command: ["-host=0.0.0.0", "-config=/config/proxies.json"]
-    volumes:
-      - ./toxiproxy/proxies.json:/config/proxies.json:ro
-    depends_on:
-      - redis
-    healthcheck:
-      test: ["CMD", "/toxiproxy-cli", "inspect", "scoring-redis"]
-      interval: 3s
-      timeout: 2s
-      retries: 15
-  redis:
-    image: redis:7-alpine
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
   scoring:
     <<: *scoring
     ports:
@@ -108,9 +122,6 @@ services:
   scoring-b:
     <<: *scoring
     restart: unless-stopped
-    environment:
-      <<: *scoring_env
-      REPLICA: B
   worker: &worker
     image: hse-orders-api
     init: true
@@ -210,3 +221,5 @@ volumes:
   providerdata:
   prometheusdata:
   grafanadata:
+  lokidata:
+  alloydata:

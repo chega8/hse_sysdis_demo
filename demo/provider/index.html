@@ -11,7 +11,7 @@ input,select,button{padding:.45rem;font:inherit}button{cursor:pointer}pre{white-
 <form id="form">
 <label>notification_id<input id="notification" required></label>
 <label>order_id<input id="order" required></label>
-<label>Решение<select id="decision"><option>approved</option><option>rejected</option></select></label>
+<label>Решение<input id="decision" value="check_shipment" readonly></label><label>seller_id<input id="seller" value="8cbac7e12637ed9cffa18c7875207478" required></label>
 <button id="send">Отправить уведомление</button> <button id="fresh" type="button">Новый пример</button>
 </form>
 <section id="results" hidden><h2>Попытки отправки</h2><ol id="attempts"></ol>
@@ -30,6 +30,7 @@ el('fresh').onclick = resetExample;
 el('form').onsubmit = async event => {
   event.preventDefault();
   const body = {notification_id:el('notification').value, order_id:el('order').value, decision:el('decision').value};
+  if(body.decision === 'check_shipment') body.seller_id = el('seller').value;
   el('send').disabled = el('fresh').disabled = true;
   el('status').textContent = el('row').textContent = '';
   try {

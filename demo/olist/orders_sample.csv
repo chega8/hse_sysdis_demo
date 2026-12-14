@@ -1,0 +1,4 @@
+order_id,order_status,order_estimated_delivery_date,order_delivered_customer_date
+e481f51cbdc54678b7cc49136f2d6af7,delivered,2017-10-18 00:00:00,2017-10-10 21:25:13
+136cce7faa42fdb2cefd53fdc79a6098,invoiced,2017-05-09 00:00:00,
+203096f03d82e0dffbc41ebc2e2bcfb7,delivered,2017-09-28 00:00:00,2017-10-09 22:23:46

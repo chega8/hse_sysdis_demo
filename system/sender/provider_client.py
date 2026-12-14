@@ -4,7 +4,7 @@ from urllib.request import Request, urlopen
 
 
 def post_notification(body, headers=None):
-    request = Request(os.getenv("PROVIDER_URL", "http://provider:8000/notifications"),
+    request = Request(os.getenv("PROVIDER_URL", "http://inbox:8000/notifications"),
                       data=json.dumps(body).encode(), headers={"Content-Type": "application/json", **(headers or {})})
     with urlopen(request, timeout=7) as response:
         receipt = json.load(response)

@@ -2,7 +2,7 @@ from uuid import UUID
 
 import worker_repository as repository
 from scoring_client import predict
-from worker_metrics import decisions
+from worker_metrics import decisions, e2e_seconds
 
 
 def process(db, event, observe, redelivered=False, checkpoint=None):
@@ -23,15 +23,17 @@ def process(db, event, observe, redelivered=False, checkpoint=None):
     if checkpoint:
         checkpoint("after_claim")
     try:
-        prediction, latency = predict(order["user_id"])
+        prediction, latency = predict(order["payload"], event_id if checkpoint else None)
     except TimeoutError:
         observe("worker_timeout", db, event_id, {})
         raise
     observe("worker_score", db, event_id, {"user_id": order["user_id"], **prediction})
-    status = "rejected" if prediction["score"] >= 0.5 else "approved"
+    status = prediction["decision"]
     with db.transaction():
-        if not repository.save_decision(db, event_id, lease["lease_until"], order_id, status, prediction, latency):
+        e2e = repository.save_decision(db, event_id, lease["lease_until"], order_id, status, prediction, latency)
+        if e2e is None:
             return False
-        observe("worker_commit", db, event_id, {"status": status})
+        observe("worker_commit", db, event_id, {"status": status, "notification_created": prediction.get("decision") != "approved"})
     decisions.labels(status).inc()
+    e2e_seconds.observe(float(e2e))
     return True

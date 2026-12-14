@@ -1,8 +1,12 @@
 """Generate orders against the classroom API. One run is shared by all viewer tabs."""
 import asyncio
 import json
+import logging
+import math
 import os
 import random
+from concurrent.futures import ThreadPoolExecutor
+from typing import Literal
 from dataclasses import asdict, dataclass
 from http.client import HTTPException
 from time import monotonic
@@ -10,17 +14,19 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-import psycopg
-from database import seed_traffic_profiles
+import broker_links
+from traffic_metrics import Phase, backlog
+from order_examples import delivery_example
 from fastapi import APIRouter, HTTPException as ApiError
 from pydantic import BaseModel, Field
 
 
 class Settings(BaseModel):
-    rps: int = Field(ge=1, le=20)
-    seconds: int = Field(ge=1, le=300)
-    users: int = Field(default=2, ge=2, le=1000)
-    unpaid_percent: int = Field(ge=0, le=100)
+    rps: int = Field(ge=1, le=1000)
+    seconds: int = Field(ge=1, le=3600)
+    users: int = Field(default=2, ge=2, le=10000)
+    concurrency: int = Field(default=16, ge=1, le=128)
+    fault: Literal["none", "worker-a", "worker-b", "relay", "scoring-delay", "cache-delay"] = "none"
 
 
 @dataclass
@@ -32,20 +38,8 @@ class Progress:
     skipped: int = 0
 
 
-def prepare_users(count):
-    paid = ["demo-paid"]
-    unpaid = ["demo-unpaid"]
-    for index in range(2, count):
-        group = paid if index % 2 == 0 else unpaid
-        group.append(f"traffic-profile-{index}")
-    if count > 2:
-        with psycopg.connect(os.environ["DATABASE_URL"]) as db:
-            seed_traffic_profiles(db, paid, unpaid)
-    return paid, unpaid
-
-
 def send_order(user_id):
-    payload = {"item": random.choice(("книга", "тетрадь", "карандаш")), "quantity": random.randint(1, 5)}
+    payload = {"delivery": delivery_example()}
     request = Request("http://api:8000/orders", data=json.dumps({"user_id": user_id, "payload": payload}).encode(),
                       headers={"Content-Type": "application/json", "Idempotency-Key": str(uuid4())})
     try:
@@ -58,35 +52,94 @@ def send_order(user_id):
         return False
 
 
+def set_fault(fault, active):
+    if fault in broker_links.delays:
+        broker_links.set_delay(fault, active)
+    else:
+        broker_links.switch(fault, not active)
+
+
 class Traffic:
     def __init__(self):
         self.progress = Progress()
         self.settings = None
         self.task = None
         self.lock = asyncio.Lock()
+        self.phases = []
 
     def status(self):
-        return {**asdict(self.progress), "settings": self.settings}
+        return {**asdict(self.progress), "settings": self.settings,
+                "windows": [phase.summary() for phase in self.phases]}
 
     async def start(self, settings):
         if self.task and not self.task.done():
             raise ApiError(409, "Прогон уже идёт")
-        self.paid, self.unpaid = await asyncio.to_thread(prepare_users, settings.users)
+        if settings.fault != "none":
+            links = await asyncio.to_thread(broker_links.status)
+            if links[settings.fault] != (settings.fault not in broker_links.delays):
+                raise ApiError(409, "Сбой уже включён вручную. Восстановите связь или снимите задержку до прогона.")
+        self.phases = [Phase("baseline")]
+        logging.getLogger("uvicorn.error").info("Traffic started: %s", settings.model_dump())
+
         self.settings = settings
         self.progress = Progress("running")
         self.cancel = asyncio.Event()
         self.task = asyncio.create_task(self.run(settings))
 
-    async def send(self, settings):
-        group = self.unpaid if random.randrange(100) < settings.unpaid_percent else self.paid
-        if await asyncio.to_thread(send_order, random.choice(group)):
+    async def wait_until(self, deadline):
+        try:
+            await asyncio.wait_for(self.cancel.wait(), max(0, deadline - monotonic()))
+        except TimeoutError:
+            pass
+        return self.cancel.is_set()
+
+    async def fault_window(self, settings, started):
+        if await self.wait_until(started + settings.seconds * .25):
+            return
+        try:
+            await asyncio.to_thread(set_fault, settings.fault, True)
+            self.phases.append(Phase("fault"))
+            await self.wait_until(started + settings.seconds * .75)
+        except Exception:
+            self.progress.phase = "fault_failed"
+            self.cancel.set()
+            logging.exception("Could not apply traffic fault %s", settings.fault)
+        finally:
+            try:
+                await asyncio.to_thread(set_fault, settings.fault, False)
+                if not self.cancel.is_set():
+                    self.phases.append(Phase("recovery"))
+            except Exception:
+                self.progress.phase = "restore_failed"
+                self.cancel.set()
+                logging.exception("Could not restore traffic fault %s", settings.fault)
+
+    async def sample_backlog(self):
+        while not self.cancel.is_set():
+            phase = self.phases[-1]
+            try:
+                sample = await asyncio.to_thread(backlog)
+                if phase is self.phases[-1]:
+                    phase.sample(sample)
+            except Exception:
+                logging.warning("Could not sample traffic backlog", exc_info=True)
+            await self.wait_until(monotonic() + 2)
+
+    async def send(self, settings, pool, phase):
+        started = monotonic()
+        user = f"olist-load-{random.randrange(settings.users)}"
+        if await asyncio.get_running_loop().run_in_executor(pool, send_order, user):
+            phase.latency_ms[math.ceil(1000 * (monotonic() - started))] += 1
             self.progress.accepted += 1
         else:
             self.progress.failed += 1
 
     async def run(self, settings):
         started = monotonic()
+        pool = ThreadPoolExecutor(max_workers=settings.concurrency)
         pending = set()
+        sampler = asyncio.create_task(self.sample_backlog())
+        window = asyncio.create_task(self.fault_window(settings, started)) if settings.fault != "none" else None
         slot = 0
         total = settings.rps * settings.seconds
         try:
@@ -106,15 +159,27 @@ class Traffic:
                 if slot >= total:
                     break
                 pending = {task for task in pending if not task.done()}
-                if len(pending) < 16:
+                if len(pending) < settings.concurrency:
                     self.progress.sent += 1
-                    pending.add(asyncio.create_task(self.send(settings)))
+                    pending.add(asyncio.create_task(self.send(settings, pool, self.phases[-1])))
                 else:
                     self.progress.skipped += 1
                 slot += 1
+            await self.wait_until(started + settings.seconds)
         finally:
-            await asyncio.gather(*pending)
-            self.progress.phase = "stopped" if self.cancel.is_set() else "done"
+            stopped = self.cancel.is_set()
+            self.cancel.set()
+            try:
+                if window:
+                    await window
+                await sampler
+                await asyncio.gather(*pending)
+            finally:
+                pool.shutdown(wait=True)
+                if self.progress.phase not in ("fault_failed", "restore_failed"):
+                    self.progress.phase = "stopped" if stopped else "done"
+                logging.getLogger("uvicorn.error").info("Traffic %s: %s, phases: %s", self.settings,
+                                                        self.progress, self.status()["windows"])
 
     async def stop(self):
         if self.task and not self.task.done():
@@ -144,3 +209,8 @@ async def stop():
     async with traffic.lock:
         await traffic.stop()
     return traffic.status()
+
+
+@router.on_event("shutdown")
+async def stop_active_run():
+    await traffic.stop()

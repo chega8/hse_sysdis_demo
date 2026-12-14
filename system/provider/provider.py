@@ -14,7 +14,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Mock notification provider", lifespan=lifespan)
+app = FastAPI(title="Notification inbox", lifespan=lifespan)
 
 
 @app.post("/notifications")
@@ -29,9 +29,20 @@ def accept(notification: Notification, response: Response) -> Receipt:
     return receipt
 
 
+@app.get("/notifications")
+def inbox() -> list[Receipt]:
+    return repository.latest()
+
+
+@app.delete("/notifications", status_code=204)
+def clear_inbox():
+    repository.clear_inbox()
+    return Response(status_code=204)
+
+
 @app.get("/notifications/{notification_id}")
-def lookup(notification_id: UUID) -> Receipt:
-    receipt = repository.lookup(notification_id)
+def lookup(notification_id: UUID, inbox_only: bool = False) -> Receipt:
+    receipt = repository.lookup(notification_id, inbox_only)
     if receipt is None:
         raise HTTPException(404, "Уведомление не найдено")
     return receipt

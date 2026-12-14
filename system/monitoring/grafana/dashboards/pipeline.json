@@ -72,7 +72,7 @@
             "type": "prometheus",
             "uid": "orders-prometheus"
           },
-          "expr": "(clamp_min(time() - (rabbitmq_detailed_queue_head_message_timestamp{queue=\"orders.events\",vhost=\"/\"} > 0), 0) and (rabbitmq_detailed_queue_messages_ready{queue=\"orders.events\",vhost=\"/\"} > 0)) or (rabbitmq_detailed_queue_messages_ready{queue=\"orders.events\",vhost=\"/\"} == 0)",
+          "expr": "(clamp_min(time() - (rabbitmq_detailed_queue_head_message_timestamp{queue=\"orders.events\",vhost=\"/\"} > 0), 0) and (rabbitmq_detailed_queue_messages_ready{queue=\"orders.events\",vhost=\"/\"} > 0)) or (0 * (rabbitmq_detailed_queue_messages_ready{queue=\"orders.events\",vhost=\"/\"} == 0))",
           "legendFormat": "orders.events"
         }
       ]
@@ -155,6 +155,307 @@
       ]
     },
     {
+      "id": 8,
+      "type": "timeseries",
+      "title": "p99 · от создания до решения",
+      "description": "99-й процентиль времени от создания заказа в PostgreSQL до записи решения worker, включая ожидание в outbox и RabbitMQ. Только успешно сохранённые решения; окно 5 минут.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "orders-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(orders_decision_e2e_seconds_bucket{job=\"worker\"}[5m])))",
+          "legendFormat": "Заказ → решение"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Ошибки MLServer",
+      "description": "Ошибки инференса модели Olist в секунду за последнюю минуту.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "orders-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "sum(rate(model_infer_request_failure_total{job=\"mlserver\",model=\"olist\"}[1m]))",
+          "legendFormat": "MLServer · ошибки инференса/с"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Источник прогноза Olist · доля, %",
+      "description": "Доля успешно полученных прогнозов за 5 минут: готовый результат из Redis DB 0 или новый расчёт через MLServer. Ключ кеша включает версию модели и семь признаков.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "orders-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "100 * sum(rate(scoring_score_source_total{job=\"scoring\",source=\"cache\"}[5m])) / sum(rate(scoring_score_source_total{job=\"scoring\"}[5m]))",
+          "legendFormat": "Кеш"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "100 * sum(rate(scoring_score_source_total{job=\"scoring\",source=\"model\"}[5m])) / sum(rate(scoring_score_source_total{job=\"scoring\"}[5m]))",
+          "legendFormat": "MLServer"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Незавершённая работа в PostgreSQL",
+      "description": "Текущее число строк: outbox без published_at, notifications со статусом pending и processed_events со статусом in_progress. Значения читаются с primary при сборе метрик каждые 5 секунд.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "orders-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "orders_pipeline_pending_rows{job=\"orders-api\",stage=\"outbox\"}",
+          "legendFormat": "Outbox · не опубликовано"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "orders_pipeline_pending_rows{job=\"orders-api\",stage=\"notifications\"}",
+          "legendFormat": "Уведомления · pending"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "orders_pipeline_pending_rows{job=\"orders-api\",stage=\"processed_events\"}",
+          "legendFormat": "События · in_progress"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Заказы без решения",
+      "description": "Заказы с пустым score: решение worker ещё не сохранено. Первая линия показывает все такие заказы, вторая — созданные более минуты назад. Во время НТ новые заказы кратко попадают в первую линию.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "orders-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "orders_unprocessed_orders{job=\"orders-api\",age=\"all\"}",
+          "legendFormat": "Все без решения"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "orders_unprocessed_orders{job=\"orders-api\",age=\"over_60s\"}",
+          "legendFormat": "Дольше минуты"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Очередь ошибок уведомлений · DLQ",
+      "description": "Число сообщений в RabbitMQ notifications.dlq. Здесь остаются уведомления, которые sender не смог доставить после попыток или постоянной ошибки; очередь требует ручного разбора.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "orders-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "rabbitmq_detailed_queue_messages_ready{job=\"rabbitmq\",queue=\"notifications.dlq\",vhost=\"/\"}",
+          "legendFormat": "В DLQ"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Нагрузка по сервисам",
+      "description": "Среднее за минуту. Orders учитывает создание и чтение заказа. Scoring суммирует POST /score обеих реплик. Redis учитывает чтение истории продавца Olist. MLServer учитывает успешные и ошибочные запросы инференса модели Olist.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "orders-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "sum(rate(orders_api_request_seconds_count{job=\"orders-api\"}[1m]))",
+          "legendFormat": "Orders API · запросов/с"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "sum(rate(scoring_requests_total{job=\"scoring\"}[1m]))",
+          "legendFormat": "Scoring · запросов/с"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "sum(rate(scoring_redis_calls_total{job=\"scoring\"}[1m]))",
+          "legendFormat": "Scoring → Redis · команд/с"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "orders-prometheus"
+          },
+          "expr": "sum(rate(model_infer_request_success_total{job=\"mlserver\",model=\"olist\"}[1m])) + sum(rate(model_infer_request_failure_total{job=\"mlserver\",model=\"olist\"}[1m]))",
+          "legendFormat": "MLServer · запросов/с"
+        }
+      ]
+    },
+    {
       "id": 5,
       "type": "timeseries",
       "title": "Принятые запросы и сохранённые решения",
@@ -165,7 +466,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 64,
         "w": 24,
         "h": 8
       },
@@ -194,169 +495,6 @@
           },
           "expr": "sum by (decision) (orders_worker_decisions_total)",
           "legendFormat": "{{decision}}"
-        }
-      ]
-    },
-    {
-      "id": 6,
-      "type": "timeseries",
-      "title": "Хитрейт кеша",
-      "description": "Доля попаданий среди успешных поисков данного слоя за 5 минут. Повторная проверка Redis под блокировкой тоже считается. Если обращений нет, доля не определена.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "orders-prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 24,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "orders-prometheus"
-          },
-          "expr": "sum by (layer) (rate(scoring_cache_reads_total{result=\"hit\"}[5m])) / sum by (layer) (rate(scoring_cache_reads_total[5m]))",
-          "legendFormat": "{{layer}}"
-        }
-      ]
-    },
-    {
-      "id": 7,
-      "type": "timeseries",
-      "title": "Откуда взяты признаки",
-      "description": "Доля запросов профиля за 5 минут по конечному источнику. defaults — запасные признаки при недоступности Redis.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "orders-prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 24,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "orders-prometheus"
-          },
-          "expr": "sum by (source) (rate(scoring_feature_load_seconds_count[5m])) / scalar(sum(rate(scoring_feature_load_seconds_count[5m])))",
-          "legendFormat": "{{source}}"
-        }
-      ]
-    },
-    {
-      "id": 8,
-      "type": "timeseries",
-      "title": "p99 загрузки признаков",
-      "description": "От начала поиска до получения признаков, по конечному источнику. Время вычисления прогноза исключено.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "orders-prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 32,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "orders-prometheus"
-          },
-          "expr": "histogram_quantile(0.99, sum by (le, source) (rate(scoring_feature_load_seconds_bucket[5m])))",
-          "legendFormat": "{{source}}"
-        }
-      ]
-    },
-    {
-      "id": 9,
-      "type": "timeseries",
-      "title": "Redis · GET, ошибки и обход",
-      "description": "GET включает все попытки чтения. Ошибки и таймауты показаны для всех операций. При открытом circuit breaker скоринг сразу берёт запасные признаки.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "orders-prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 32,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ops",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "orders-prometheus"
-          },
-          "expr": "sum(rate(scoring_redis_calls_total{operation=\"get\"}[1m]))",
-          "legendFormat": "GET/с"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "orders-prometheus"
-          },
-          "expr": "sum(rate(scoring_redis_calls_total{outcome=\"error\"}[1m]))",
-          "legendFormat": "Ошибки/с"
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "orders-prometheus"
-          },
-          "expr": "sum(rate(scoring_redis_calls_total{outcome=\"timeout\"}[1m]))",
-          "legendFormat": "Таймауты/с"
-        },
-        {
-          "refId": "D",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "orders-prometheus"
-          },
-          "expr": "sum(rate(scoring_breaker_skips_total[1m]))",
-          "legendFormat": "breaker_open/с"
         }
       ]
     }

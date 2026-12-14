@@ -1,0 +1,33 @@
+# Add to the orders stack when running the Olist delivery demo.
+services:
+  viewer:
+    networks: [default, inspection]
+    environment:
+      OLIST_REDIS_URL: redis://olist-features:6379/1
+      OLIST_CACHE_URL: redis://olist-features:6379/0
+  toxiproxy:
+    networks: [default, olist]
+  prometheus:
+    networks: [default, olist]
+  scoring: &olist
+    environment:
+      MLSERVER_URL: http://olist-model:8080
+      OLIST_REDIS_URL: redis://olist-store:6379/1
+      OLIST_CACHE_URL: redis://toxiproxy:6380/0
+      OLIST_MODEL_DIRECTORY: /model_registry/olist
+    volumes:
+      - ../model_registry:/model_registry:ro
+      - servingdata:/serving:ro
+    networks: [default, olist]
+  scoring-b: *olist
+networks:
+  inspection:
+    external: true
+    name: hse-ml-lab_inspection
+  olist:
+    external: true
+    name: hse-ml-lab_olist
+volumes:
+  servingdata:
+    external: true
+    name: hse-ml-lab_servingdata

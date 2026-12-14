@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Входящие · Olist</title><link rel="stylesheet" href="/viewer.css"><style>
+header{min-height:60px}.inbox{max-width:900px;margin:32px auto;padding:0 16px}.inbox h1{font-size:30px;margin:0 0 16px}.message{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:16px 20px;margin:10px 0}.message h2{font-size:17px;margin:5px 0}.message p{overflow-wrap:anywhere}time,.recipient{color:var(--muted)}a{color:var(--accent)}
+</style></head><body>
+<header><strong>Olist · Доставка</strong><a href="/">Заказы</a></header>
+<section class="inbox"><h1>Входящие</h1><button id="clear" type="button" disabled>Очистить входящие</button><a id="all" href="/inbox" hidden>Все входящие</a>
+<p id="status" role="status">Загрузка…</p><div id="messages"></div></section>
+<script>
+const id=new URLSearchParams(location.search).get('id');
+document.getElementById('all').hidden=!id;
+const statusLine=document.getElementById('status');
+const clearButton=document.getElementById('clear');
+if(id)clearButton.remove();
+let previous,timer,revision=0;
+clearButton.onclick=async()=>{
+  clearTimeout(timer);
+  revision++;
+  clearButton.disabled=true;
+  try{
+    const response=await fetch('/operator/inbox',{method:'DELETE'});
+    if(!response.ok)throw Error();
+  }catch{
+    statusLine.textContent='Не удалось очистить входящие.';
+    clearButton.disabled=false;
+    timer=setTimeout(refresh,2000);
+    return;
+  }
+  refresh();
+};
+const titles={check_shipment:'Проверка отгрузки'};
+function element(tag,text){const el=document.createElement(tag);el.textContent=text;return el;}
+function message(row){
+  const card=document.createElement('article');card.className='message';
+  const when=element('time',new Date(row.accepted_at).toLocaleString('ru-RU'));when.dateTime=row.accepted_at;
+  card.append(when,element('h2',titles[row.decision]),element('p','Заказ '+row.order_id));
+  if(row.seller_id){const recipient=element('p','Продавец '+row.seller_id);recipient.className='recipient';card.append(recipient);}
+  if(row.message)card.append(element('p',row.message));
+  return card;
+}
+async function refresh(){
+  const version=revision;
+  try{
+    const response=await fetch('/operator/inbox'+(id?'?notification_id='+encodeURIComponent(id):''),{cache:'no-store'});
+    if(!response.ok)throw Error('Не удалось прочитать входящие.');
+    const rows=await response.json(),current=JSON.stringify(rows);
+    if(version!==revision)return;
+    clearButton.disabled=!rows.length;
+    if(current!==previous){document.getElementById('messages').replaceChildren(...rows.map(message));previous=current;}
+    statusLine.textContent=rows.length?'':id?'Сообщения нет во входящих.':'Пока нет входящих сообщений.';
+  }catch(error){if(version===revision)statusLine.textContent=error.message;}
+  finally{if(version===revision)timer=setTimeout(refresh,2000);}
+}
+refresh();
+</script></body></html>

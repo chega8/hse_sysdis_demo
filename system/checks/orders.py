@@ -8,9 +8,11 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+from delivery_example import ORDER
+
 base = "http://127.0.0.1:" + os.getenv("ORDERS_PORT", "8000")
 key = str(uuid4())
-body = {"user_id": key, "payload": {"item": "book"}}
+body = {**ORDER, "user_id": key}
 
 
 def call(path, data=None, headers=None):
@@ -44,9 +46,10 @@ if __name__ == "__main__":
     order_id = ids.pop()
     status, order, _ = call("/orders/" + order_id)
     assert status == 200 and order["order_id"] == order_id
-    assert order["status"] in {"created", "scoring", "approved"}
+    assert order["status"] in {"created", "scoring", "approved", "check_shipment"}
     assert post({"payload": body["payload"], "user_id": key})[2] == "true"
-    assert post({**body, "payload": {"item": "pen"}})[0] == 409
+    changed = {**body, "payload": {"delivery": {**body["payload"]["delivery"], "seller_state": "RJ"}}}
+    assert post(changed)[0] == 409
     assert call("/orders/" + str(uuid4()))[0] == 404
     assert call("/orders", body)[0] == 422
     counts = subprocess.check_output([

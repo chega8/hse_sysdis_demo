@@ -10,7 +10,7 @@ from orders.repository import OrderRepository
 from orders.schemas import AcceptedOrder, NewOrder, OrderStatus
 
 app = FastAPI(title="Orders API")
-install(app)
+install(app, os.environ["DATABASE_URL"])
 repository = OrderRepository(os.environ["DATABASE_URL"], os.getenv("REPLICA_URL"))
 
 

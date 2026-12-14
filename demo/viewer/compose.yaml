@@ -15,11 +15,12 @@ services:
     volumes:
       - ../demo/provider:/lesson:ro
   scoring: &scoring_lab
-    command: ["uvicorn", "lab:app", "--app-dir", "/lesson", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["uvicorn", "trace_scoring:app", "--app-dir", "/viewer", "--host", "0.0.0.0", "--port", "8000"]
     volumes:
-      - ../demo/scoring:/lesson:ro
+      - ../demo/viewer:/viewer:ro
     environment:
       PYTHONPATH: /scoring
+      DATABASE_URL: postgresql://orders:local-demo@db/orders
   scoring-b: *scoring_lab
   rabbitmq:
     volumes:
@@ -49,6 +50,7 @@ services:
     command: ["uvicorn", "viewer:app", "--host", "0.0.0.0", "--port", "8080"]
     volumes:
       - ../demo/viewer:/viewer:ro
+      - ../model_registry:/model_registry:ro
       - ./relay:/relay:ro
       - ./checks/queue_demo.py:/queue-tools/queue_demo.py:ro
     environment:
