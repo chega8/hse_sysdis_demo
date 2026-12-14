@@ -8,10 +8,10 @@ API принимает заказ и возвращает HTTP 202. Relay пуб
 
 ```sh
 docker compose -f system/compose.yaml build api
-docker compose -f system/compose.yaml -f learning/viewer/compose.yaml up -d --wait
+docker compose -f system/compose.yaml -f demo/viewer/compose.yaml up -d --wait
 ```
 
-После запуска откройте [вьюер заказов](http://127.0.0.1:8081/). Для отдельной [ML-лаборатории](http://127.0.0.1:8082/) выполните `docker compose -f learning/ml/compose.yaml up -d --wait`.
+После запуска откройте [вьюер заказов](http://127.0.0.1:8081/). Для отдельной [ML-лаборатории](http://127.0.0.1:8082/) выполните `docker compose -f demo/ml/compose.yaml up -d --wait`.
 
 ## Нагрузочный тест
 
@@ -19,7 +19,7 @@ docker compose -f system/compose.yaml -f learning/viewer/compose.yaml up -d --wa
 2. Запустите четыре прогона по очереди при **5, 10, 15 и 20 RPS**. Между прогонами дождитесь обработки заказов. При 20 RPS за 30 секунд ожидается 600 запросов. В генераторе видны принятые API запросы, ошибки и пропуски.
 3. В Grafana сравните p99 ответа API, число решений worker и размер очереди Ready. Для кеша смотрите хитрейты L1 и Redis. Графики со скользящим окном 5 минут могут включать несколько соседних прогонов. [Дашборд «Путь заказа»](http://127.0.0.1:3000/d/order-pipeline/)
 
-**Результат локального теста:** все 1500 заказов за четыре прогона получили решение и уведомление. На ступени 20 RPS p99 ответа API составил 34 мс, p99 от создания заказа до записи решения — 258 мс. Предел производительности выше 20 RPS ещё не измерен. [Полные результаты и сценарии отказов](learning/process.md)
+**Результат локального теста:** все 1500 заказов за четыре прогона получили решение и уведомление. На ступени 20 RPS p99 ответа API составил 34 мс, p99 от создания заказа до записи решения — 258 мс. Предел производительности выше 20 RPS ещё не измерен. [Полные результаты и сценарии отказов](demo/process.md)
 
 ## Мониторинг
 
@@ -27,4 +27,4 @@ docker compose -f system/compose.yaml -f learning/viewer/compose.yaml up -d --wa
 - Источники метрик и их доступность — [Prometheus Targets](http://127.0.0.1:9090/targets).
 - Состояние RabbitMQ и переключатели отказов — [панель очереди](http://127.0.0.1:8081/#queue).
 
-Для остановки с сохранением данных выполните `docker compose -f system/compose.yaml -f learning/viewer/compose.yaml down`. Для ML-лаборатории — `docker compose -f learning/ml/compose.yaml down`.
+Для остановки с сохранением данных выполните `docker compose -f system/compose.yaml -f demo/viewer/compose.yaml down`. Для ML-лаборатории — `docker compose -f demo/ml/compose.yaml down`.

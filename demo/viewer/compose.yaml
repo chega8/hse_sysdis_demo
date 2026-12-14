@@ -4,7 +4,7 @@ services:
     environment:
       PYTHONPATH: /sender:/relay
     volumes:
-      - ../learning/viewer:/viewer:ro
+      - ../demo/viewer:/viewer:ro
     depends_on:
       viewer:
         condition: service_started
@@ -13,32 +13,32 @@ services:
     environment:
       PYTHONPATH: /provider
     volumes:
-      - ../learning/provider:/lesson:ro
+      - ../demo/provider:/lesson:ro
   scoring: &scoring_lab
     command: ["uvicorn", "lab:app", "--app-dir", "/lesson", "--host", "0.0.0.0", "--port", "8000"]
     volumes:
-      - ../learning/scoring:/lesson:ro
+      - ../demo/scoring:/lesson:ro
     environment:
       PYTHONPATH: /scoring
   scoring-b: *scoring_lab
   rabbitmq:
     volumes:
-      - ../learning/viewer/rabbitmq-enabled-plugins:/etc/rabbitmq/enabled_plugins:ro
-      - ../learning/viewer/rabbitmq-monitoring.conf:/etc/rabbitmq/conf.d/30-viewer.conf:ro
+      - ../demo/viewer/rabbitmq-enabled-plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ../demo/viewer/rabbitmq-monitoring.conf:/etc/rabbitmq/conf.d/30-viewer.conf:ro
   api:
     depends_on:
       scoring:
         condition: service_healthy
     volumes:
-      - ../learning/viewer/database.py:/app/database.py:ro
-      - ../learning/viewer/trace_api.py:/app/trace_api.py:ro
+      - ../demo/viewer/database.py:/app/database.py:ro
+      - ../demo/viewer/trace_api.py:/app/trace_api.py:ro
     command: ["uvicorn", "trace_api:app", "--host", "0.0.0.0", "--port", "8000"]
   worker: &worker_lab
     command: ["python", "/viewer/trace_worker.py"]
     environment:
       PYTHONPATH: /worker:/relay
     volumes:
-      - ../learning/viewer:/viewer:ro
+      - ../demo/viewer:/viewer:ro
     depends_on:
       viewer:
         condition: service_started
@@ -48,7 +48,7 @@ services:
     working_dir: /viewer
     command: ["uvicorn", "viewer:app", "--host", "0.0.0.0", "--port", "8080"]
     volumes:
-      - ../learning/viewer:/viewer:ro
+      - ../demo/viewer:/viewer:ro
       - ./relay:/relay:ro
       - ./checks/queue_demo.py:/queue-tools/queue_demo.py:ro
     environment:
