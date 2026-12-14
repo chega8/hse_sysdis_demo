@@ -1,0 +1,212 @@
+name: hse-orders
+x-scoring: &scoring
+  environment: &scoring_env
+    DATABASE_URL: postgresql://orders:local-demo@db/orders
+    REDIS_URL: redis://toxiproxy:6380/0
+  depends_on:
+    toxiproxy:
+      condition: service_healthy
+    db:
+      condition: service_healthy
+  image: hse-orders-api
+  working_dir: /scoring
+  command: ["uvicorn", "scoring:app", "--host", "0.0.0.0", "--port", "8000"]
+  volumes:
+    - ./scoring:/scoring:ro
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=2)"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheusdata:/prometheus
+  grafana:
+    image: grafana/grafana:12.1.1
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/orders/pipeline.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/orders:ro
+      - grafanadata:/var/lib/grafana
+  rabbitmq:
+    image: rabbitmq:4.2-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: orders
+      RABBITMQ_DEFAULT_PASS: local-demo
+    volumes:
+      - ./monitoring/rabbitmq-enabled-plugins:/etc/rabbitmq/enabled_plugins:ro
+      - rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  sender:
+    image: hse-orders-api
+    init: true
+    restart: unless-stopped
+    command: ["python", "/sender/sender.py"]
+    volumes:
+      - ./sender:/sender:ro
+      - ./relay:/relay:ro
+    environment:
+      PYTHONPATH: /relay
+      DATABASE_URL: postgresql://orders:local-demo@db/orders
+    depends_on:
+      db:
+        condition: service_healthy
+      provider:
+        condition: service_healthy
+  provider:
+    image: hse-orders-api
+    environment:
+      PROVIDER_LOSE_FIRST_REPLY: ${PROVIDER_LOSE_FIRST_REPLY:-0}
+      PROVIDER_SLOW: ${PROVIDER_SLOW:-0}
+      PROVIDER_FAIL: ${PROVIDER_FAIL:-0}
+    working_dir: /provider
+    command: ["uvicorn", "provider:app", "--host", "0.0.0.0", "--port", "8000"]
+    volumes:
+      - ./provider:/provider:ro
+      - providerdata:/data
+    ports:
+      - "127.0.0.1:${PROVIDER_PORT:-8002}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/config/proxies.json"]
+    volumes:
+      - ./toxiproxy/proxies.json:/config/proxies.json:ro
+    depends_on:
+      - redis
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "inspect", "scoring-redis"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+  scoring:
+    <<: *scoring
+    ports:
+      - "127.0.0.1:${SCORING_PORT:-8001}:8000"
+  scoring-b:
+    <<: *scoring
+    restart: unless-stopped
+    environment:
+      <<: *scoring_env
+      REPLICA: B
+  worker: &worker
+    image: hse-orders-api
+    init: true
+    restart: unless-stopped
+    command: ["python", "/worker/worker.py"]
+    volumes:
+      - ./worker:/worker:ro
+      - ./relay:/relay:ro
+    environment: &worker_env
+      WORKER_REPLICA: A
+      AMQP_URL: amqp://orders:local-demo@toxiproxy:5673/%2F
+      SCORING_URL: http://toxiproxy:8010/score
+      PYTHONPATH: /relay
+      DATABASE_URL: postgresql://orders:local-demo@db/orders
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      scoring:
+        condition: service_healthy
+  worker-b:
+    <<: *worker
+    environment:
+      <<: *worker_env
+      AMQP_URL: amqp://orders:local-demo@toxiproxy:5674/%2F
+      WORKER_REPLICA: B
+  relay:
+    init: true
+    restart: unless-stopped
+    image: hse-orders-api
+    command: ["python", "/relay/relay.py"]
+    volumes:
+      - ./relay:/relay:ro
+    environment:
+      AMQP_URL: amqp://orders:local-demo@toxiproxy:5675/%2F
+      DATABASE_URL: postgresql://orders:local-demo@db/orders
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+  api:
+    image: hse-orders-api
+    build: ./api
+    environment:
+      REPLICA_URL: postgresql://orders:local-demo@db-replica/orders
+      DATABASE_URL: postgresql://orders:local-demo@db/orders
+    ports:
+      - "127.0.0.1:${ORDERS_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  db-replica:
+    image: postgres:16-alpine
+    user: postgres
+    entrypoint: ["sh", "/start-standby.sh"]
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: local-demo
+    volumes:
+      - replicadata:/var/lib/postgresql/data
+      - ./db/start-standby.sh:/start-standby.sh:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "psql -U orders -d orders -Atc 'select pg_is_in_recovery()' | grep -qx t"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  db:
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/replication-hba.conf", "-c", "wal_keep_size=128MB"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: local-demo
+    volumes:
+      - ./db/replication-hba.conf:/etc/postgresql/replication-hba.conf:ro
+      - pgdata:/var/lib/postgresql/data
+      - ./db/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U orders -d orders"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  replicadata:
+  pgdata:
+  rabbitdata:
+  providerdata:
+  prometheusdata:
+  grafanadata:

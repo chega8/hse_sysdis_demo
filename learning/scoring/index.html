@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Разбор скоринга</title>
+<style>
+*{box-sizing:border-box}body{margin:2rem auto;padding:0 1rem;max-width:52rem;background:#f6f5f1;color:#252b35;font:16px/1.5 system-ui}
+section{background:white;padding:1rem;border:1px solid #babec2;border-radius:8px;margin:1rem 0}form,nav{display:flex;align-items:end;flex-wrap:wrap;gap:1rem}
+label{display:grid}input,button,select{font:inherit;padding:.4rem}button{cursor:pointer}pre{white-space:pre-wrap}b{padding:.3rem;border:1px solid #bbb;border-radius:4px}.active{background:#d4efdb}
+</style>
+<h1>Риск неоплаты</h1><nav><a href="http://127.0.0.1:8082/">ML · реестр, выкатка и обучение</a></nav><p>Укажи, сколько прошлых заказов покупатель оплатил и сколько оставил неоплаченными. Учитываем только заказы с известным исходом.</p>
+<section><form id="form">
+<label>Оплачено · paid_orders<input id="paid" type="number" min="0" max="2147483647" value="9" required></label>
+<label>Не оплачено · unpaid_orders<input id="unpaid" type="number" min="0" max="2147483647" value="1" required></label>
+<button id="send">Рассчитать</button></form></section>
+<section><h2>Кеш признаков</h2><form id="profile">
+<label>user_id<input id="user" value="student" required></label>
+<button value="score">Прочитать признаки и рассчитать</button>
+<button value="save">Сохранить числа из формы выше</button></form>
+<p>Прочитай профиль дважды. Затем измени числа, сохрани профиль и прочитай его ещё раз.</p>
+<pre id="profile-log" aria-live="polite"></pre></section>
+<section id="replicas"><h2>Один профиль, две реплики</h2>
+<p>Прочитай профиль на A и B. Измени историю оплат, сохрани её и перезапусти B. Затем снова прочитай обе реплики.</p>
+<form id="experiment"><label>user_id<input id="profile-id" required></label>
+<label>paid_orders<input id="profile-paid" type="number" min="0" max="2147483647" value="1" required></label>
+<label>unpaid_orders<input id="profile-unpaid" type="number" min="0" max="2147483647" value="19" required></label>
+<button value="a">Прочитать A</button><button value="b">Прочитать B</button>
+<button value="update">Сохранить профиль</button><button value="restart">Перезапустить B</button></form>
+<p>Снимки <select id="replica-frames" aria-label="Снимки реплик"></select></p>
+<p id="replica-note" role="status"></p><pre id="replica-data"></pre></section>
+<p>Попробуй заменить один оплаченный заказ неоплаченным. Как изменится риск?</p>
+<section id="result" hidden><label>Расчёт<select id="runs"></select></label>
+<p><b>Признаки</b> → <b>Scoring service</b> → <b>Прогноз</b></p>
+<nav><button id="prev">← Назад</button><button id="next">Далее →</button></nav>
+<p id="description"></p><pre id="data"></pre></section><p id="status" role="status"></p>
+<script>
+const $ = id => document.getElementById(id);
+const historyRows = [];
+let step = 0;
+function show() {
+  const {input, prediction} = historyRows[$('runs').selectedIndex];
+  const total = input.paid_orders + input.unpaid_orders;
+  const frames = [
+    ['Отправили признаки в POST /score.', JSON.stringify(input, null, 2)],
+    ['Модель добавляет к истории 9 оплаченных и 1 неоплаченный заказ. Поэтому даже у нового покупателя есть начальная оценка 10%.',
+      '(' + input.unpaid_orders + ' + 1) / (' + total + ' + 10)'],
+    ['Сервис вернул риск ' + (prediction.score * 100).toLocaleString('ru', {maximumFractionDigits:2}) + '%. model_version указывает версию формулы, feature_version — версию набора признаков.', JSON.stringify(prediction, null, 2)]
+  ];
+  document.querySelectorAll('#result b').forEach((node, i) => node.classList.toggle('active', i === step));
+  $('description').textContent = frames[step][0];
+  $('data').textContent = frames[step][1];
+  $('prev').disabled = step === 0;
+  $('next').disabled = step === 2;
+}
+$('profile').onsubmit = async event => {
+  event.preventDefault();
+  const user_id = $('user').value;
+  const save = event.submitter?.value === 'save';
+  if (save && !$('form').reportValidity()) return;
+  try {
+    const response = await fetch(save ? '/profiles/' + encodeURIComponent(user_id) : '/lab/redis', {
+      method: save ? 'PUT' : 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(save ? {paid_orders:$('paid').valueAsNumber, unpaid_orders:$('unpaid').valueAsNumber} : {user_id})
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(JSON.stringify(result));
+    $('profile-log').textContent += user_id + ' · ' + JSON.stringify(result) + '\n';
+  } catch (error) { $('profile-log').textContent += error.message + '\n'; }
+};
+const replicaFrames = [];
+$('profile-id').value = 'profile-' + crypto.randomUUID().slice(0, 8);
+function showReplicaFrame() {
+  const frame = replicaFrames[$('replica-frames').selectedIndex];
+  $('replica-note').textContent = frame.note;
+  $('replica-data').textContent = JSON.stringify(frame.result, null, 2);
+}
+$('replica-frames').onchange = showReplicaFrame;
+$('experiment').onsubmit = async event => {
+  event.preventDefault();
+  const action = event.submitter.value;
+  const user_id = $('profile-id').value;
+  const update = action === 'update';
+  const paths = {a:'/score', b:'/lab/read-b', update:'/profiles/' + encodeURIComponent(user_id), restart:'/lab/restart-b'};
+  const buttons = event.currentTarget.querySelectorAll('button');
+  buttons.forEach(button => button.disabled = true);
+  try {
+    const body = update ? {paid_orders:$('profile-paid').valueAsNumber, unpaid_orders:$('profile-unpaid').valueAsNumber} : {user_id};
+    const response = await fetch(paths[action], {method:update ? 'PUT' : 'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || 'HTTP ' + response.status);
+    const sources = {postgres:'PostgreSQL', redis:'общий Redis', l1:'память реплики', defaults:'значения по умолчанию'};
+    const label = update ? 'Обновление профиля' : action === 'restart' ? 'Перезапуск B' : 'Чтение ' + result.replica;
+    const note = update ? (result.cache_invalidated ? 'Профиль сохранён. Ключ удалён из Redis. Копии в памяти реплик живут до конца TTL.' : 'Профиль сохранён, удалить ключ Redis не удалось.')
+      : action === 'restart' ? 'B перезапускается. Её локальная копия исчезнет. Память A сохранится.'
+      : 'Источник — ' + sources[result.feature_source] + '. Остаток TTL в памяти на момент чтения — ' + result.l1_remaining_s + ' с.';
+    replicaFrames.push({note, result:{...body, ...result}});
+    $('replica-frames').add(new Option(replicaFrames.length + ' · ' + label));
+    $('replica-frames').selectedIndex = replicaFrames.length - 1;
+    showReplicaFrame();
+  } catch (error) { $('replica-note').textContent = error.message; }
+  finally { buttons.forEach(button => button.disabled = false); }
+};
+$('prev').onclick = () => { step--; show(); };
+$('next').onclick = () => { step++; show(); };
+$('runs').onchange = () => { step = 0; show(); };
+$('form').onsubmit = async event => {
+  event.preventDefault();
+  const input = {paid_orders:$('paid').valueAsNumber, unpaid_orders:$('unpaid').valueAsNumber};
+  $('send').disabled = true;
+  $('status').textContent = '';
+  try {
+    const response = await fetch('/score', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(input)});
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const prediction = await response.json();
+    historyRows.push({input, prediction});
+    $('runs').add(new Option(historyRows.length + ' · оплачено ' + input.paid_orders + ', не оплачено ' + input.unpaid_orders));
+    $('runs').selectedIndex = historyRows.length - 1;
+    $('result').hidden = false;
+    step = 0;
+    show();
+  } catch (error) { $('status').textContent = 'Ошибка запроса: ' + error.message; }
+  finally { $('send').disabled = false; }
+};
+</script></html>

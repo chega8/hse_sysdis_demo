@@ -1,0 +1,31 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Заказ и событие</title><style>
+body{font:16px/1.5 var(--font-sans,system-ui);color:var(--foreground,inherit);margin:0 auto;max-width:48rem}
+h2{font-size:1.35rem}summary,button{cursor:pointer}button{font:inherit;margin:4px;padding:.3em .7em}
+output{display:block;margin:.7em 0;font-weight:600}pre{overflow:auto;background:var(--surface-recessed,#8882);padding:16px;border-radius:8px}
+</style><main><h2>Что сохранится при сбое?</h2>
+<p>Клиент заказал книгу. В одной транзакции сервис записывает заказ в <code>orders</code> и событие для очереди в <code>outbox</code>. Выбери момент обрыва связи. Сколько строк останется после закрытия соединения?</p>
+<button data-case="first">После записи заказа</button><button data-case="both">После записи события</button><button data-case="commit">После COMMIT</button>
+<output aria-live="polite" id="answer"></output>
+<details><summary>Повторить пример в PostgreSQL</summary><p>Открой psql командой <code>docker compose exec db psql -U orders -d orders</code> из папки system. Выполняй строки по очереди. Для сбоя закрой сеанс командой <code>\q</code> до COMMIT. Затем открой psql снова и выполни SELECT. Для нового опыта замени book-01 новым значением.</p>
+<pre>BEGIN;
+INSERT INTO orders (user_id, payload)
+VALUES ('book-01', '{"item":"книга"}')
+RETURNING id AS order_id \gset
+INSERT INTO outbox (order_id, event_type, payload)
+VALUES (:'order_id', 'order.created', '{}');
+COMMIT;
+
+SELECT o.id, e.event_type FROM orders o
+LEFT JOIN outbox e ON e.order_id = o.id
+WHERE o.user_id = 'book-01';</pre></details>
+</main><script>
+const answers = {
+first:'Заказов 0, событий 0. Соединение закрылось до COMMIT, поэтому первая запись откатилась.',
+both:'Заказов 0, событий 0. Обе записи выполнены, но транзакция ещё не подтверждена.',
+commit:'Заказов 1, событий 1. COMMIT сохранил обе записи. Событие теперь может прочитать relay.'
+};
+for(const button of document.querySelectorAll('button')){
+ button.onclick=()=>{document.querySelector('#answer').textContent=answers[button.dataset.case]};
+}
+</script></html>

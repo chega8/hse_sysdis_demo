@@ -1,0 +1,7 @@
+services:
+  api:
+    build:
+      secrets: [pip_ca]
+secrets:
+  pip_ca:
+    file: ${ORDERS_CA_FILE:?Set ORDERS_CA_FILE to the trusted PEM bundle}

@@ -1,0 +1,21 @@
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+
+scrape_configs:
+  - job_name: orders-api
+    static_configs:
+      - targets: [api:8000]
+  - job_name: worker
+    static_configs:
+      - targets: [worker:9101, worker-b:9101]
+  - job_name: rabbitmq
+    metrics_path: /metrics/detailed
+    params:
+      family: [queue_coarse_metrics, queue_metrics]
+      vhost: ['/']
+    static_configs:
+      - targets: [rabbitmq:15692]
+  - job_name: scoring
+    static_configs:
+      - targets: [scoring:8000, scoring-b:8000]

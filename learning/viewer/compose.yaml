@@ -1,0 +1,64 @@
+services:
+  sender:
+    command: ["python", "/viewer/trace_sender.py"]
+    environment:
+      PYTHONPATH: /sender:/relay
+    volumes:
+      - ../learning/viewer:/viewer:ro
+    depends_on:
+      viewer:
+        condition: service_started
+  provider:
+    command: ["uvicorn", "lab:app", "--app-dir", "/lesson", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      PYTHONPATH: /provider
+    volumes:
+      - ../learning/provider:/lesson:ro
+  scoring: &scoring_lab
+    command: ["uvicorn", "lab:app", "--app-dir", "/lesson", "--host", "0.0.0.0", "--port", "8000"]
+    volumes:
+      - ../learning/scoring:/lesson:ro
+    environment:
+      PYTHONPATH: /scoring
+  scoring-b: *scoring_lab
+  rabbitmq:
+    volumes:
+      - ../learning/viewer/rabbitmq-enabled-plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ../learning/viewer/rabbitmq-monitoring.conf:/etc/rabbitmq/conf.d/30-viewer.conf:ro
+  api:
+    depends_on:
+      scoring:
+        condition: service_healthy
+    volumes:
+      - ../learning/viewer/database.py:/app/database.py:ro
+      - ../learning/viewer/trace_api.py:/app/trace_api.py:ro
+    command: ["uvicorn", "trace_api:app", "--host", "0.0.0.0", "--port", "8000"]
+  worker: &worker_lab
+    command: ["python", "/viewer/trace_worker.py"]
+    environment:
+      PYTHONPATH: /worker:/relay
+    volumes:
+      - ../learning/viewer:/viewer:ro
+    depends_on:
+      viewer:
+        condition: service_started
+  worker-b: *worker_lab
+  viewer:
+    image: hse-orders-api
+    working_dir: /viewer
+    command: ["uvicorn", "viewer:app", "--host", "0.0.0.0", "--port", "8080"]
+    volumes:
+      - ../learning/viewer:/viewer:ro
+      - ./relay:/relay:ro
+      - ./checks/queue_demo.py:/queue-tools/queue_demo.py:ro
+    environment:
+      REPLICA_URL: postgresql://orders:local-demo@db-replica/orders
+      PYTHONPATH: /queue-tools:/relay
+      DATABASE_URL: postgresql://orders:local-demo@db/orders
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      api:
+        condition: service_healthy

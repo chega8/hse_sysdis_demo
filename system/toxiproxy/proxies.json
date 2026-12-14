@@ -1,0 +1,32 @@
+[
+  {
+    "name": "scoring-redis",
+    "listen": "0.0.0.0:6380",
+    "upstream": "redis:6379",
+    "enabled": true
+  },
+  {
+    "name": "worker-a",
+    "listen": "0.0.0.0:5673",
+    "upstream": "rabbitmq:5672",
+    "enabled": true
+  },
+  {
+    "name": "worker-b",
+    "listen": "0.0.0.0:5674",
+    "upstream": "rabbitmq:5672",
+    "enabled": true
+  },
+  {
+    "name": "relay",
+    "listen": "0.0.0.0:5675",
+    "upstream": "rabbitmq:5672",
+    "enabled": true
+  },
+  {
+    "name": "worker-scoring",
+    "listen": "0.0.0.0:8010",
+    "upstream": "scoring:8000",
+    "enabled": true
+  }
+]

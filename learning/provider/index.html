@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Приём уведомления</title>
+<style>
+*{box-sizing:border-box}body{max-width:48rem;margin:2rem auto;padding:0 1rem;background:#f7f7f5;color:#242428;font:16px/1.5 system-ui}
+form,section{background:white;border:1px solid #ccc;border-radius:8px;padding:1rem;margin:1rem 0}label{display:grid;margin-bottom:.7rem}
+input,select,button{padding:.45rem;font:inherit}button{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}h2{font-size:1.15rem}
+</style>
+<h1>Приём уведомления</h1>
+<p>Отправь одно уведомление дважды. Сравни время приёма в обоих ответах и в записи провайдера.</p>
+<form id="form">
+<label>notification_id<input id="notification" required></label>
+<label>order_id<input id="order" required></label>
+<label>Решение<select id="decision"><option>approved</option><option>rejected</option></select></label>
+<button id="send">Отправить уведомление</button> <button id="fresh" type="button">Новый пример</button>
+</form>
+<section id="results" hidden><h2>Попытки отправки</h2><ol id="attempts"></ol>
+<h2>Запись в deliveries</h2><pre id="row"></pre></section><p id="status" role="status"></p>
+<script>
+const el = id => document.getElementById(id);
+function resetExample(){
+  el('notification').value = crypto.randomUUID();
+  el('order').value = crypto.randomUUID();
+  el('attempts').replaceChildren();
+  el('row').textContent = '';
+  el('results').hidden = true;
+  el('status').textContent = '';
+}
+el('fresh').onclick = resetExample;
+el('form').onsubmit = async event => {
+  event.preventDefault();
+  const body = {notification_id:el('notification').value, order_id:el('order').value, decision:el('decision').value};
+  el('send').disabled = el('fresh').disabled = true;
+  el('status').textContent = el('row').textContent = '';
+  try {
+    const res = await fetch('/notifications',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const reply = await res.json();
+    const item = document.createElement('li');
+    const action = res.headers.get('Idempotency-Replayed') === 'true' ? 'Повтор' : 'Принято';
+    item.textContent = res.ok ? action + ' · ' + reply.accepted_at : 'HTTP ' + res.status + ' · ' + (typeof reply.detail === 'string' ? reply.detail : 'Проверь поля запроса');
+    el('attempts').append(item);
+    el('results').hidden = false;
+    if(res.ok || res.status === 409){
+      const stored = await fetch('/notifications/'+encodeURIComponent(body.notification_id));
+      if(!stored.ok) throw Error('Не удалось прочитать запись провайдера');
+      el('row').textContent = JSON.stringify(await stored.json(),null,2);
+    }
+  } catch(error) { el('status').textContent = error.message; }
+  finally { el('send').disabled = el('fresh').disabled = false; }
+};
+resetExample();
+</script></html>

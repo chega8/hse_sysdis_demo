@@ -1,0 +1,50 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Очередь RabbitMQ</title><link rel="stylesheet" href="/viewer.css"></head><body>
+<header><h1>Очередь RabbitMQ</h1><a href="/">← Путь заказа</a></header>
+<main><div><form class="panel"><label for="message">Тестовое сообщение</label>
+<textarea id="message" rows="4" required>{"event_type":"order.created","order_id":"demo-1"}</textarea>
+<label for="scenario">Сценарий</label><select id="scenario"><option>Подтвердить получение</option><option>Закрыть канал до ack</option></select>
+<div class="actions"><button class="primary">Отправить</button></div></form>
+<p role="status" id="status"></p>
+<section class="panel" id="trace" hidden><div class="queue-flow" aria-label="Путь сообщения"><b>Отправитель</b> → <b>RabbitMQ</b> ⇄ <b>Получатель</b></div>
+<div class="actions"><button id="prev" aria-label="Предыдущий снимок">←</button><select id="frames" aria-label="Снимок"></select><button id="next">Далее →</button></div><article id="description"></article></section></div>
+<aside id="state" hidden><h2>Сообщение</h2><dl><dt>message_id</dt><dd id="message-id"></dd><dt>Готово к выдаче</dt><dd id="ready"></dd><dt>redelivered</dt><dd id="redelivered"></dd></dl><pre id="payload"></pre></aside></main>
+<script>
+const el=id=>document.getElementById(id);
+const steps={
+  send:['Отправка',0,'Отправитель подготовил сообщение. Очередь пока пуста.'],
+  publish:['Публикация',1,'RabbitMQ подтвердил публикацию. Сообщение ждёт получателя.'],
+  receive:['Получение',2,'Получатель забрал сообщение. RabbitMQ ждёт подтверждения.'],
+  requeue:['Возврат',1,'Канал закрылся до ack. RabbitMQ вернул сообщение в очередь.'],
+  redelivery:['Повторная доставка',2,'Новый канал получил то же сообщение. RabbitMQ выставил redelivered.'],
+  ack:['Подтверждение',1,'RabbitMQ принял ack. Доставка завершена.']
+};
+let run;
+function show(i){
+  const frame=run.frames[i], [,node,note]=steps[frame.step];
+  el('frames').selectedIndex=i;
+  el('prev').disabled=i===0;el('next').disabled=i===run.frames.length-1;
+  document.querySelectorAll('.queue-flow b').forEach((b,n)=>b.classList.toggle('current',n===node));
+  el('description').textContent=note;
+  el('ready').textContent=frame.ready;
+  el('redelivered').textContent=frame.redelivered ?? '—';
+  el('message-id').textContent=run.message_id.slice(0,10)+'…';el('message-id').title=run.message_id;
+  el('payload').textContent=JSON.stringify(frame.payload,null,2);
+}
+el('frames').onchange=e=>show(e.target.selectedIndex);
+el('prev').onclick=()=>show(el('frames').selectedIndex-1);
+el('next').onclick=()=>show(el('frames').selectedIndex+1);
+document.querySelector('form').onsubmit=async e=>{
+  e.preventDefault();
+  const send=e.currentTarget.querySelector('button');send.disabled=true;el('status').textContent='Отправляем…';
+  try{
+    const payload=JSON.parse(el('message').value);
+    if(!payload || Array.isArray(payload) || typeof payload!=='object') throw Error('Введите JSON-объект.');
+    const response=await fetch('/queue/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({payload,interrupt:el('scenario').selectedIndex===1})});
+    if(!response.ok) throw Error('Не удалось проверить сообщение в RabbitMQ.');
+    run=await response.json();
+    el('frames').replaceChildren(...run.frames.map((f,n)=>new Option((n+1)+' · '+steps[f.step][0])));
+    el('trace').hidden=el('state').hidden=false;el('status').textContent='';show(0);
+  }catch(error){el('status').textContent=error instanceof SyntaxError?'Проверьте синтаксис JSON.':error.message}
+  finally{send.disabled=false}
+};
+</script></body></html>
